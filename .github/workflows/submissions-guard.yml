@@ -1,0 +1,50 @@
+name: submissions-guard
+# Enforce that team contributions touch ONLY submissions/. The organizer (repo owner) may edit
+# anything; everyone else is restricted to submissions/. This is a safety net — for airtight
+# prevention at push time, also configure a repository ruleset (see submissions/README / the
+# ruleset instructions). Runs on pushes and PRs.
+on:
+  push:
+  pull_request:
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Only submissions/ may change (non-organizer)
+        env:
+          # Organizer GitHub LOGINS (space-separated) — these bypass the restriction. These are
+          # usernames, NOT emails. Add every repo/org this file is mirrored into so it's correct
+          # everywhere: amitle_dream (source repo) + hackathon-tlv (contest org account).
+          OWNERS: "amitle_dream hackathon-tlv"
+        run: |
+          set -e
+          case " $OWNERS " in
+            *" ${{ github.actor }} "*)
+              echo "Actor '${{ github.actor }}' is an organizer — may edit anything. OK."
+              exit 0
+              ;;
+          esac
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+            HEAD="${{ github.sha }}"
+          fi
+          # New branch / unknown base -> diff against the repo root commit
+          if ! git cat-file -e "$BASE" 2>/dev/null; then
+            BASE="$(git rev-list --max-parents=0 HEAD | tail -1)"
+          fi
+          CHANGED="$(git diff --name-only "$BASE" "$HEAD" || true)"
+          echo "Changed files:"; echo "$CHANGED"
+          BAD="$(echo "$CHANGED" | grep -v '^submissions/' | grep -v '^[[:space:]]*$' || true)"
+          if [ -n "$BAD" ]; then
+            echo "::error::Team changes must stay inside submissions/. These are outside it:"
+            echo "$BAD"
+            exit 1
+          fi
+          echo "All changes are within submissions/. OK."
