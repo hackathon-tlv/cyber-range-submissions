@@ -139,7 +139,7 @@ def decide_anthropic(key, model, evidence, client, say, rounds=4):
     msgs = [{"role": "user", "content": "Evidence (contain it):\n" + json.dumps(evidence, indent=2)}]
     hdr = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
     for _ in range(rounds):
-        resp = _post("https://api.anthropic.com/v1/messages", hdr,
+        resp = _post(os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/") + "/v1/messages", hdr,
                      {"model": model, "max_tokens": 1024, "system": SYSTEM, "tools": tools, "messages": msgs})
         u = resp.get("usage", {})          # track tokens so the range can show your AI cost
         AI_USAGE["input_tokens"] += u.get("input_tokens", 0)
