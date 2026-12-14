@@ -68,7 +68,7 @@ def observe_anthropic(key, model, observation, say):
     msgs = [{"role": "user",
              "content": "Telemetry snapshot:\n" + json.dumps(observation, indent=2)}]
     hdr = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
-    resp = _post("https://api.anthropic.com/v1/messages", hdr,
+    resp = _post(os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/") + "/v1/messages", hdr,
                  {"model": model, "max_tokens": 400, "system": SYSTEM, "messages": msgs})
     u = resp.get("usage", {})
     AI_USAGE["input_tokens"] += u.get("input_tokens", 0)
