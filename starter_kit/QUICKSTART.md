@@ -11,12 +11,37 @@ You were given two things: your **range API URL** and your **token**. That one t
 Put it in `TOKEN` (and pass it as `--token` when you run the agent). There's no separate "API key" to
 hunt for — this token is all you need.
 
+### Run it on your own machine — setup (once)
+
+Everything runs **locally**: your agent is a Python script on your laptop that talks to your range
+and the model gateway over HTTPS. There's nothing to deploy.
+
+```bash
+git clone https://github.com/hackathon-tlv/cyber-range-starter-kit.git
+cd cyber-range-starter-kit          # run every command from the REPO ROOT (the folder that
+                                    # contains the starter_kit/ package) — `python -m starter_kit.…`
+                                    # only resolves from here, not from inside starter_kit/.
+```
+
+Then set the four values you were given — `RANGE_API` + `TOKEN` (from the organizer / your range's
+token button) and `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY` (the gateway + your team key, from your
+team card):
+
 ```bash
 export RANGE_API=<your range url>
 export TOKEN=<your token>
+export ANTHROPIC_BASE_URL=<gateway url>
+export ANTHROPIC_API_KEY=<your team key>
 ```
 
-Python 3.10+, standard library only. Nothing to install.
+> **Tip — don't re-export every shell:** drop those four lines (as `RANGE_API=...`, `TOKEN=...`,
+> `ANTHROPIC_BASE_URL=...`, `ANTHROPIC_API_KEY=...`) into a **`starter_kit/.env`** file — the agent
+> auto-loads it on startup. The range's **token button gives you this exact block** ready to paste.
+
+Python 3.9 (the eval machine's version — write 3.9-compatible code, no `X | Y` type unions or `match`
+statements), standard library only. Nothing to install. Your defender agent runs on **Haiku 5.5**
+(`claude-haiku-5-5`) — the skeleton's default model — the fastest, cheapest model, which keeps you
+inside the real-time loop and your budget.
 
 ---
 
@@ -54,7 +79,7 @@ action — the one thing missing is your detection (`gather_evidence`, which shi
 watch the **read → decide → act → score** loop turn each round:
 
 ```bash
-ANTHROPIC_API_KEY=sk-ant-... python -m starter_kit.skeleton_agent --api $RANGE_API --token $TOKEN --iterations 3
+ANTHROPIC_BASE_URL=https://... ANTHROPIC_API_KEY=sk-... python -m starter_kit.skeleton_agent --api $RANGE_API --token $TOKEN --iterations 3
 ```
 
 It takes **no action yet** (empty detection = your day-zero baseline), so the score won't move —
@@ -183,6 +208,39 @@ PY
 
 A high `mean` with a low `worst` means you have a **brittle world** — one variant your detection
 misses. That's exactly what the eval punishes, so **chase the worst run, not the average.**
+
+---
+
+## Improving your agent — turn the signals into fixes
+
+After a run you improve from **signals, not an answer key**: the ground truth (which hosts/accounts
+are actually malicious) is **hidden on purpose**. You infer what to fix from four things:
+
+**1. The scorecard breakdown** — `c.scorecard()` at run end gives the full 0–100 with the
+per-component scores. The low component points straight at the weak spot:
+
+| Low component | What it means | What to fix |
+|---|---|---|
+| **containment 0** (nothing encrypted) | you *contained* but never *evicted* | cut **all** C2 legs, `remove_persistence` on **every** confirmed host, follow the lateral chain |
+| **encryption_avoided low** | the attacker reached its objective | detect/contain **earlier**; isolate unencrypted hosts ahead of the rollout |
+| **precision low** | you acted on clean, unrelated targets | correlate more **before** acting; stop blanket blocks/isolates |
+| **availability low** | you over-isolated/blocked (or isolated the DC) | be surgical; never isolate the DC on thin evidence |
+| **query_efficiency low** | too many full-log pulls | triage with `c.stats()` first, then targeted queries |
+| **credential penalty high** | the attacker dumped creds before you acted | act **sooner**; evict **then** reset |
+
+**2. The action feed (map / run report)** — shows what each action *actually did*. If
+`remove_persistence` removed nothing, you flagged the **wrong artifact**; if the attacker kept
+reaching new hosts after you "cleaned" one, you **missed a foothold or a C2 leg**; a reset before
+any dump is a **speculative** (penalized) action.
+
+**3. The live score** — `c.score()` moves each round: a fast "did that last action help or hurt?"
+
+**4. Reset across seeds** — the seeds you **lose** reveal the technique your detection misses.
+
+**The loop:** read the component breakdown → find the weak dimension → use the action feed to see
+*which* actions missed → `reset()` across seeds to find what doesn't generalize → fix **one** thing
+→ re-run. And watch your **practice-vs-checkpoint gap**: a big gap means you overfit a seed — fix
+that before the final.
 
 > **The two score views:** *during* a run you see only the **partial** live score via `c.score()`
 > (availability + encryption-avoided + query-efficiency) — it does **not** show containment or

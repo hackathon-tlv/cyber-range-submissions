@@ -5,9 +5,14 @@ decide which containment actions to take through the range API (block_ioc / isol
 reset_credentials / remove_persistence). No SDK needed — the model is called over plain
 HTTP (urllib), so the whole thing stays dependency-free.
 
-Set ANTHROPIC_API_KEY, then run (--token is the range token the organizer gave you — it both
-starts/replays the attack and authorizes your defender actions):
-        ANTHROPIC_API_KEY=sk-ant-... python -m starter_kit.skeleton_agent --api $RANGE_API --token $TOKEN
+Set ANTHROPIC_BASE_URL (the gateway on your team card) and ANTHROPIC_API_KEY (your team's key), then run
+(--token is the range token the organizer gave you — it both starts/replays the attack and authorizes
+your defender actions):
+        python -m starter_kit.skeleton_agent --api $RANGE_API --token $TOKEN
+
+Tip: instead of exporting those each time, drop them in a starter_kit/.env file (RANGE_API=..., TOKEN=...,
+ANTHROPIC_BASE_URL=..., ANTHROPIC_API_KEY=...) — it's auto-loaded on startup. An already-exported shell
+variable takes precedence over .env, and the agent prints a note if that's hiding a .env value.
 
 It is a STARTER: `gather_evidence` returns nothing, so the agent takes no action and
 scores 0 — that's your day-zero baseline. YOUR JOB is to build the detection in
@@ -18,10 +23,48 @@ it. We do NOT tell you what the attack looks like — see QUICKSTART.md for the 
 import argparse
 import json
 import os
+import pathlib
 import time
 import urllib.request
 
 from .client import RangeClient, RangeError
+
+
+def load_dotenv():
+    """Read KEY=value lines from a .env (stdlib, no dependencies) so you can keep your range URL,
+    token and ANTHROPIC_* in a file instead of exporting them every shell. Looked for next to this
+    package (starter_kit/.env) and in the current directory.
+
+    An already-set environment variable WINS — we never override an explicit `export` or an inline
+    `VAR=... python ...` (that's the usual .env convention). So if a value in .env is being ignored,
+    it's because your shell already has that variable set to something else: we print a note naming
+    the variable (not its value) so you can spot it — `unset <VAR>` to let the .env value through.
+    """
+    seen = set()
+    for path in (pathlib.Path(__file__).with_name(".env"), pathlib.Path(".env")):
+        try:
+            resolved = path.resolve()
+            if resolved in seen:          # starter_kit/.env and ./.env can be the same file
+                continue
+            seen.add(resolved)
+            lines = path.read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, val = line.partition("=")
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if not key:
+                continue
+            if key in os.environ:
+                if os.environ[key] != val:
+                    print(f"[skeleton] note: {key} is already set in your environment, so the .env "
+                          f"value is ignored (run `unset {key}` to use .env). {path}")
+                continue
+            os.environ[key] = val
 
 SYSTEM = (
     "You are a SOC defender agent for a simulated company. You are given EVIDENCE your "
@@ -140,7 +183,7 @@ def decide_anthropic(key, model, evidence, client, say, rounds=4):
     msgs = [{"role": "user", "content": "Evidence (contain it):\n" + json.dumps(evidence, indent=2)}]
     hdr = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
     for _ in range(rounds):
-        resp = _post("https://api.anthropic.com/v1/messages", hdr,
+        resp = _post(os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/") + "/v1/messages", hdr,
                      {"model": model, "max_tokens": 1024, "system": SYSTEM, "tools": tools, "messages": msgs})
         u = resp.get("usage", {})          # track tokens so the range can show your AI cost
         AI_USAGE["input_tokens"] += u.get("input_tokens", 0)
@@ -157,6 +200,7 @@ def decide_anthropic(key, model, evidence, client, say, rounds=4):
 
 
 def main():
+    load_dotenv()   # pick up starter_kit/.env (or ./.env) before the argparse defaults read os.environ
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--api", default=os.environ.get("RANGE_API", "http://localhost:8000"))
     p.add_argument("--token", default=os.environ.get("TOKEN", ""),
@@ -165,7 +209,7 @@ def main():
     p.add_argument("--api-key", default=os.environ.get("RANGE_KEY", ""),
                    help="team key (x-team-key) — only if your range is configured with per-team keys "
                         "(e.g. the scored eval); normally leave unset and use --token")
-    p.add_argument("--model", default="claude-haiku-4-5", help="Anthropic model")
+    p.add_argument("--model", default="claude-haiku-5-5", help="Anthropic model")
     p.add_argument("--interval", type=float, default=5)
     p.add_argument("--iterations", type=int, default=0, help="0 = until you stop it")
     # parse_known_args (not parse_args) so an unexpected flag the harness adds never CRASHES the
@@ -202,12 +246,24 @@ def main():
             s = client.score()
             print(f"round {n}: live {s['live_score']}/{s['max_live_score']} "
                   f"(availability now {s['availability_now']})  evidence: {len(ev)} host(s)")
-            # stop once the attacker has won — the ransomware is deployed, there is nothing
-            # left to contain (isolating remaining hosts only limits the damage; see README).
-            if s.get("attacker_won"):
-                print(f"attacker WON — objective reached, {s.get('encrypted_hosts', '?')} hosts encrypted. "
-                      f"Stopping. (Build stronger detection in gather_evidence to prevent this.)")
+            # Stop once the RUN is over -- for ANY reason: attacker won, OR you evicted/contained
+            # it, OR it gave up (stalled). /score only reveals `attacker_won` (it deliberately
+            # hides "evicted"/"contained" so it can't be used as a live oracle), so an agent that
+            # only checks attacker_won keeps looping forever after a *successful* defence. The
+            # scorecard is the real signal: it returns 409 while the run is live and the full
+            # 0-100 grade once it has ended -- so a successful call means "the round is over".
+            try:
+                card = client.scorecard()
+                print(f"run over — score_v2 {card.get('score_v2', '?')}, "
+                      f"outcome {card.get('outcome', '?')}. Stopping.")
                 break
+            except RangeError as e:
+                # 409 = still live (normal, keep defending). 403 = your --token isn't this range's
+                # driver token, so run-end can NEVER be detected and the agent loops forever -- warn
+                # loudly instead of silently swallowing it (also means you can't start/stop/reset).
+                if "403" in str(e):
+                    print("  [!] scorecard 403 — your --token is missing or not this range's driver "
+                          "token; run-end can't be detected (and you can't start/stop/reset). Fix --token.")
         except RangeError as e:
             print(f"round {n}: {e}")
         # Floor the loop at 0.5s so --interval 0 can't BUSY-LOOP: each round opens a fresh

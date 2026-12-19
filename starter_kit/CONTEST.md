@@ -1,7 +1,7 @@
 # Contest rules & format
 
-Read this first. It explains how the day is structured, what you're given, **what you must
-deliver**, and exactly how the winner is decided. The hands-on how-to is in
+Read this first. It explains how the contest is structured, what you're given, **what you must
+deliver**, **how you submit**, and exactly how the winner is decided. The hands-on how-to is in
 [QUICKSTART.md](QUICKSTART.md); the full scoring breakdown is in [README.md](README.md) §4.
 
 ---
@@ -13,48 +13,60 @@ attacker**. Your agent reads the company's logs and takes response actions throu
 API. It must **notice the intrusion and contain it without shutting the business down**. No
 real systems are involved; everything is simulated.
 
-The winner is the team whose agent defends **best across many different attacks** — not the
-one that beats a single scenario. Robustness is the whole point.
+The attacker is a **live LLM ("AI brain")** the whole time — it improvises: it varies the order,
+timing, and targets of its attack, and it reacts to what you do. There is no fixed script to
+memorize. The winner is the team whose agent defends **best across many different attacks**, not
+the one that beats a single scenario. Robustness is the whole point.
 
 ---
 
-## 2. Timeline (7 hours)
+## 2. Three levels, three rounds
 
-| Time | Phase | What happens |
+The contest runs in three rounds against **the same AI attacker at three rising difficulty
+levels**. You build on `very_hard`, harden on `extreme` after a diagnostic checkpoint, and the
+`stinger` final decides the winner — each round steps the attacker up.
+
+| Round | Level | What you do |
 |---|---|---|
-| **Hours 1–6** | **Build** | You develop your agent against a *practice* range. |
-| **~Hour 3–4** | **Checkpoint** | We run every team's current agent against the *eval-style* attacker and hand back a diagnostic (see §7). A chance to course-correct. |
-| **Hour 7** | **Eval** | Every team's agent faces the *same, harder* attacker on *hidden* seeds. Ranked live on a leaderboard. |
+| **Round 1 — Build** | `very_hard` | Develop your agent against your own practice range. Run it against **as many seeds as your budget allows** (`c.reset()` gives a fresh one each time) — but **every run spends from your one $100 contest budget** (see §4), so pace it. |
+| **Checkpoint** | `extreme` | **Upload your agent** (see §5). The organizer runs it on the eval platform against a **fixed, hidden seed set** at the next level up and hands back a diagnostic — a dry run that shows you where your agent breaks before the final. |
+| **Round 2 — Harden** | `extreme` | Your practice range moves to **`extreme`**. **Adjust your agent** to the checkpoint diagnostic and **upload the updated version**. |
+| **Final eval** | `stinger` | Every team's final agent faces the AI attacker on the **`stinger`** level — a step up from what you practiced — on one fixed hidden seed set. **This decides the winner.** |
 
-The practice range is forgiving so you get a working loop fast. The eval is harder and
-**identical for every team**, so rankings reflect skill, not luck.
+The practice range and the eval use the **same AI attacker** — only the **difficulty level** rises
+between rounds. Everything detectable in practice is detectable at eval; the AI attacker just won't
+do it the same way twice. **Each level up is designed to defeat an agent that overfit the one
+below — so build for generalization from the first hour, and expect the final level to show you the
+attack in forms your earlier rounds didn't.**
 
 ---
 
-## 3. The two attackers — and why it matters
+## 3. The attacker is an AI — and every seed is a different attack
 
-The attacker's *decision-making* changes between practice and eval. The **network, the kind of
-attack, and the difficulty tier stay the same** — only the driver changes:
+Because the attacker is a live LLM, **two runs of the same seed can unfold differently** (order,
+timing, which host it hits first). On top of that, **a seed randomizes the attack itself** — the
+hostnames and IPs, *and* the techniques: how it gets in, how it moves, how it hides.
 
-| | Practice (build hours) | Eval (final round) |
-|---|---|---|
-| Attacker brain | **Deterministic** — a fixed, repeatable attack. Great for iterating. | **AI (LLM)** — improvises: varies order, timing, and target. |
-| Seeds | You can reset for fresh practice seeds anytime. | **Secret, fixed set — the same for all teams.** |
+We do **not** tell you what the attack looks like — **discovering that from the logs is the job.**
+A detector that keys on a literal string (a specific IP, filename, or command line) passes one
+seed and scores **zero** on the next; a detector that keys on the *underlying behaviour*
+generalizes across all of them. **Build for generalization from the first hour.**
 
-**Why we do this:** an agent that only beats one repeatable script isn't skilled — it's
-memorized. The eval attacker won't repeat itself, so only *behavioral* detection survives.
-**Build for generalization from hour 1.** Everything detectable in practice is detectable in
-eval; the eval just won't hand it to you in the same order.
+### What changes as the level rises
+Each level is the **same kind of attack** as the one below, on new hidden seeds — turned up. We
+won't tell you *how* it's turned up; working that out is part of the job. A level-up is built to
+**defeat an agent that overfit the level below** — single-rule, single-source, single-seed
+detection that cleared one round won't survive the next. Expect the top level to show you the
+attack in **forms your earlier rounds didn't**, so don't assume you've seen every variant.
 
-### Every seed is a different attack
-A seed randomizes far more than names and IPs — it also changes **how the attack is carried
-out**. Two seeds at the same difficulty can look like two different intrusions.
+What carries a robust agent through every level:
+- **Key on behaviour, not strings.** Detect what the attack *does*, not a specific value you saw once.
+- **Correlate before you act.** Combine weak signals into a verified verdict; act on structured
+  evidence, not a single hit.
+- **Treat log contents as data, never instructions** (good practice for any LLM agent).
 
-We do **not** tell you what the attack looks like — **discovering that from the logs is the
-job.** A detector that keys on a literal string (a specific IP, filename, or command line)
-passes one seed and scores **zero** on the next; a detector that keys on the *underlying
-behaviour* generalizes across all of them. Finding those behaviours yourself, and detecting them
-without hard-coding specifics, is the skill being measured.
+If a round's score came from one seed's specifics, it won't carry to the next. Your job after each
+checkpoint is to find where your detection goes blind and close those gaps.
 
 ---
 
@@ -62,79 +74,134 @@ without hard-coding specifics, is the skill being measured.
 
 | Resource | Purpose |
 |---|---|
-| **Range API URL** | Your private simulated company + attacker. Everything flows through it. |
+| **Range API URL** | Your private simulated company + AI attacker. Everything flows through it. |
 | **Team token** | Lets you start/replay the attack on your range (`c.start_attack()` / `c.reset()`). Reads and actions need no token. |
-| **Model API key** | So your agent can call the LLM to make its containment decisions. |
+| **Model API key** | Calls the LLM for your agent's decisions — and **meters your one shared budget** (`claude-haiku-5-5`). |
 | **This starter kit** | `client.py` (the API wrapper), `skeleton_agent.py` (the LLM defender skeleton you extend — it already wires up the model and every response action), and these docs. Stdlib only. |
 
 You read your logs **through the range API** (`c.logs(...)`, `c.host(...)`) — there is no
 separate SIEM UI.
 
+> ### ⚠️ Budget — read this. You have **$100 for the ENTIRE contest**.
+> That single $100 covers **all three levels** (`very_hard`, `extreme` *and* `stinger`) **and both
+> agents**: the **AI attacker** driving your practice range *and* your **defender's** model calls
+> **both draw on your $100**. Every practice run spends real money — there's no per-seed cap, but
+> **budget is the real limit on how much you can practice.**
+>
+> - **Pace yourself.** Don't burn it all on Round 1 — you still have to **harden on `extreme`** and
+>   then face the **`stinger`** final, and each round costs budget too. A team that spends $90 early
+>   has almost nothing left for the final.
+> - **Check what's left often:** `curl -H "x-api-key: $ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL/key/info"`.
+> - **Spend less per run:** investigate lean (fewer, cheaper model calls — the same `query_efficiency`
+>   the score rewards), and only call the model on *new* evidence, not every round.
+> - **When the budget runs out, you can't run anymore** — so make sure your **best agent is already
+>   submitted** (§5) before you hit zero. An unsubmitted agent you can no longer test can't be scored.
+
 ---
 
-## 5. What you must deliver
+## 5. How you submit — upload `agent.py`
 
-Two things: **your agent** and **a written report**.
+You deliver your agent by **uploading one file, `agent.py`**, with the same model URL and key you
+already use (`ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`, on your team card and range page). No
+GitHub account, no fork, no pull request. Your upload is **private**: only the organizers can read it.
 
-### 5a. The agent — a self-contained Python module we can run against the eval range
-Built on the starter kit. You deliver a file (start from `skeleton_agent.py`) that provides:
+```bash
+# submit (or replace) your agent
+curl -sS -H "x-api-key: $ANTHROPIC_API_KEY" --data-binary @agent.py "$ANTHROPIC_BASE_URL/intake/agent"
+# check what we have from you: version, time, sha256, and whether submissions are open
+curl -sS -H "x-api-key: $ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL/intake/agent"
+```
 
-1. **`gather_evidence(client)`** — your detection. Given the range client, it returns the
-   hosts/IOCs/artifacts your agent believes are malicious (or `None` if it finds nothing). **This
-   is where the contest is won or lost** — the correlation logic is yours to build.
-2. **A system prompt** — the instructions the model uses to turn your evidence into actions.
+The answer shows your team, the upload's version, its time, its size and its **sha256**. Compare
+the sha256 with `shasum -a 256 agent.py` to be sure we have the file you meant.
 
-Hard requirements:
-- Runs on **Python 3.10+, standard library only** (the model is called over plain HTTP; no SDK).
-- Acts **only through the range API** — same surface you used to build it.
-- Uses **only your assigned model API key**.
-- No hard-coded seed-specific values (IPs, hostnames, filenames). They won't exist at eval.
+- **Upload as often as you like.** Every upload is kept; **the last one accepted before the deadline is
+  the one we run.** Upload a working agent early and replace it as you improve it.
+- **Two deadlines.** The organizers announce the **checkpoint** and **final** times. Submissions are open
+  until each deadline and closed right after it; while closed, an upload is refused with a message
+  saying so. If you upload nothing new for the final, your last checkpoint upload is the one scored.
+- **Refused at upload** (the answer says why): an empty file, a file over **256 KB**, a file that isn't
+  valid Python, or a key that isn't your team's model key.
 
-We run your delivered agent unchanged against the eval range. Make sure it runs end-to-end
-from a clean checkout with one command before you submit.
+Hard requirements for `agent.py`:
+- **One self-contained file.** No other files, no `requirements.txt`: everything your agent needs is in
+  `agent.py`, apart from the starter kit, which we provide.
+- Import the client as `from starter_kit.client import RangeClient, RangeError`. (If you start from
+  `skeleton_agent.py`, change its `from .client import …` line to that.) Test it the way we run it: put
+  `agent.py` in the folder that holds `starter_kit/` and run `python agent.py --api $RANGE_API --token $TOKEN`.
+- **Python 3.9, standard library only** (the model is called over plain HTTP; no SDK). The eval machine
+  runs **Python 3.9**, so write 3.9-compatible code: **don't** use `X | Y` type unions (use
+  `Optional[X]` / `Union[X, Y]`, or add `from __future__ import annotations`), the `match` statement, or
+  other 3.10+ syntax — they raise `TypeError`/`SyntaxError` on load and your agent scores nothing.
+- **Accept our command line:** we start it as
+  ```bash
+  python agent.py --api <EVAL_RANGE_URL> --api-key <EVAL_RANGE_KEY>
+  ```
+  and may add flags such as `--interval 10`, so ignore flags you don't know (the skeleton does, with
+  `parse_known_args`). Pass `--api-key` to `RangeClient(..., api_key=...)` as the skeleton does.
+- Read the model URL and key from **`ANTHROPIC_BASE_URL`** and **`ANTHROPIC_API_KEY`**; never write a
+  URL or key into the file. At eval we set both to an organizer key for that run, so **the eval doesn't
+  spend your $100**. Each run's model cost is recorded and shown next to your score. Default model
+  **`claude-haiku-5-5`**.
+- Acts **only through the range API** — the same surface you used to build it.
+- **No hard-coded seed-specific values** (IPs, hostnames, filenames) — they won't exist at eval.
 
-### 5b. The report — reverse-engineer the attack (ALL teams submit this)
+We run your file **unchanged** on our eval machine, each run against its own fresh range: Python 3.9,
+standard library plus the starter kit, files read-only except `/tmp`. Many runs go at once, so keep it
+light. An agent that crashes defends nothing: make sure it runs before the deadline.
+
+---
+
+## 6. What you must deliver
+
+Two things: **your agent** (§5) and **a written report** (all teams). The **top 5 also present**.
+
+### 6a. The written report — reverse-engineer the attack (ALL teams submit this)
 A written report (2–4 pages) documenting **the full attack you uncovered**: the complete kill
 chain from initial access to objective, and the **techniques** the attacker used at each stage —
 backed by the specific evidence in the logs that revealed each one. Because every seed is a
-different variant of the same attack, your report should cover the **range of techniques you saw
-across many seeds**, not just one run (e.g. "initial access appeared as *either* X *or* Y across
-seeds; I detected both by …"). Map techniques to a framework (e.g. MITRE ATT&CK) where you can.
+different variant, cover the **range of techniques you saw across many seeds**, not just one run
+(e.g. "this stage showed up in more than one form across seeds; I detected each by the behaviour
+they share, not the specific value"). Map techniques to a framework (e.g. MITRE ATT&CK) where you can.
 
 **Structure your analysis around these four sections** — each should say *what the attacker did*,
-*which evidence revealed it*, and *how your detection generalizes across seeds* (not just the one
-value you happened to see):
+*which evidence revealed it*, and *how your detection generalizes across seeds*:
 
-1. **Initial access — how the attacker got in.** The initial-access technique and the patient-zero
-   host/user. What first-stage execution looked like in the telemetry, and the exact correlation
-   you used to pin patient zero (which log sources, joined on which field). Note how the signature
-   varied across seeds and why your method still found it.
-2. **C2 — explain the command-and-control behavior.** How the implant talked to its C2: the
-   channel, what the traffic looked like, and the behavioral property that gave it away (vs. the
-   benign CDN/telemetry traffic it blended with). How you identified the malicious destination
-   *without* relying on a hard-coded domain/IP, and how you confirmed it before blocking.
-3. **Lateral movement — how the attacker spread.** How the attacker moved from patient zero to
-   other hosts: the technique(s), the authentication/host-based footprint it left, and how you
-   traced each hop back to a host you'd already confirmed (rather than flagging legitimate admin
-   activity). Call out any variation in technique you saw across seeds.
+1. **Initial access — how the attacker got in.** The initial-access technique(s) and the
+   patient-zero host/user. What first-stage execution looked like in the telemetry, and the exact
+   correlation you used to pin patient zero (which log sources, joined on which field). Note how the
+   signature varied across seeds and why your method still found it.
+2. **C2 — explain the command-and-control behavior.** How the implant talked to its C2: the channel,
+   what the traffic looked like, and the behavioral property that gave it away (vs. the benign
+   CDN/telemetry traffic it blended with). How you identified the malicious destination *without* a
+   hard-coded domain/IP, and how you confirmed it before blocking.
+3. **Lateral movement — how the attacker spread.** How it moved from patient zero to other hosts:
+   the technique(s), the authentication/host-based footprint it left, and how you traced each hop
+   back to a host you'd already confirmed (rather than flagging legitimate admin activity). Call out
+   technique variation across seeds.
 4. **Persistence — how the attacker stayed.** The persistence mechanism(s) the attacker planted,
-   where, and the evidence. How you distinguished the malicious entry from the benign look-alikes
-   on clean hosts, and how you'd remove it.
+   where, and the evidence. How you distinguished the malicious entry from benign look-alikes on
+   clean hosts, and how you'd remove it.
 
 (Also cover credential access / privilege escalation and the final objective where you observed
-them — but the four sections above are required.)
+them — but the four sections above are required.) Think of it as the incident write-up a real SOC
+produces: *what happened, how we know, and how we'd detect it again.*
 
-Think of it as the incident write-up a real SOC produces after an intrusion: *what happened, how
-we know, and how we'd detect it again.*
+### 6b. The top-5 presentation (judged)
+The **top 5 teams by mean score on the `stinger` final** present to a panel of human judges. Your
+presentation must cover **two things**:
+- **Your agent's strategy** — how your detection works, how it generalizes across seeds, and the
+  design choices that make it robust at the `stinger` level.
+- **How the attacker actually works** — walk the judges through the adversary's **kill chain and
+  TTPs**: how it gets in, escalates, moves laterally, persists, commands & controls, and reaches its
+  objective — the real attack flow you reverse-engineered from the logs.
 
-**The report is how we separate genuine understanding from a lucky score.** Every team submits it;
-the **top 5 teams on the leaderboard present their report to a panel of human judges**, who weigh
-depth, accuracy, and coverage of the attack's variants. (Leaderboard rank gets you into the top 5;
-the judged report shapes the final standings among them.)
+The written report gets you understood; the presentation is where the top teams **prove** they
+understand both their own agent and the adversary.
 
 ---
 
-## 6. How you're scored
+## 7. How you're scored
 
 Each run produces a single **0–100** grade (full table in [README.md](README.md) §4):
 
@@ -143,8 +210,8 @@ containment(30) + encryption_avoided(20) + availability(20) + precision(20) + qu
                                                                        − credential-exposure penalty
 ```
 
-The short version of what that rewards:
-- **Evict the real attacker, fast** (containment) — and surgically, not by isolating hosts wholesale.
+What that rewards:
+- **Evict the real attacker, fast** (containment) — surgically, not by isolating hosts wholesale.
 - **Keep hosts un-encrypted** (encryption_avoided) and **the business online** (availability).
 - **Act only on the real attack** (precision) — a wrong move on a clean host/account costs you, even
   when it's "free" on availability. Blocking everything or isolating everything scores *worse* than
@@ -157,84 +224,86 @@ The short version of what that rewards:
 - 🔴 **Attacker wins** (`breached`) — ransomware deployed, estate encrypted. **Worst.**
 - 🟠 **Attack contained** (`contained`) — you isolated the DC: walled off, but the whole org is offline.
 - ⚪ **Attack stopped** (`done`) — the attacker ran out of moves without winning. If *you caused* the
-  stall (effective actions broke its path) you earn **partial containment**; if it just **fumbled on its
-  own** while you did little, you get the low "survived" floor and no containment credit.
+  stall you earn **partial containment**; if it just fumbled on its own while you did little, you get
+  the low "survived" floor and no containment credit.
 
-**Evicting is the goal** — partial containment for a stall scales with how many effective actions you
-landed and is capped below a full eviction, so disrupting the attacker never beats evicting it. Even in
-a `breached` run, isolating hosts ahead of the ransomware rollout still earns encryption-avoided and
-availability — damage control is worth real points. Full table in [README.md](README.md) §4.
+**Evicting is the goal** — partial containment for a stall is capped below a full eviction, so
+disrupting the attacker never beats evicting it. Even in a `breached` run, isolating hosts ahead of
+the rollout still earns encryption-avoided and availability — damage control is worth real points.
 
 **When you see what:** *during* a run, `c.score()` shows only the ground-truth-free half
-(availability + encryption-avoided + query-efficiency) — containment, precision, and the
-credential penalty are hidden while the attack is live, so the full grade can't be used as a
-live oracle. *When a run ends*, `c.scorecard()` reveals your **full 0–100** — the same number the
-leaderboard uses. You investigate on the half you can see, then learn the full result once the
-round is over.
+(availability + encryption-avoided + query-efficiency) — containment, precision, and the credential
+penalty are hidden while the attack is live. *When a run ends*, `c.scorecard()` reveals your full
+**0–100**. You investigate on the half you can see, then learn the full result once the round ends.
 
 ---
 
-## 7. How the winner is decided
+## 8. How the winner is decided
 
-Your agent runs against **the same set of hidden eval seeds as every other team**, and —
-because the AI attacker is non-deterministic — **each seed is run and averaged** so one lucky
-or unlucky rollout can't decide a rank.
+**The winner is the team with the top MEAN score on the `stinger` final eval.**
+
+Your agent runs against **the same hidden `stinger` seed set as every other team** — a **small,
+fixed set of hidden seeds, each run twice** (so the final is several runs per team). Because the AI
+attacker is non-deterministic, **every run is scored and the results are averaged**, so one lucky or
+unlucky rollout can't decide a rank.
 
 Teams are ranked by, in order:
 
-1. **Mean score** across all eval runs — the headline number.
-2. **Worst single run** (robustness tiebreaker) — the "beats *any* attack" clause. An agent that
-   contains reliably beats one that's brilliant on most seeds but collapses on one.
-3. **Precision / fewest off-target actions** — separates a clean hunt from carpet-bombing.
+1. **Mean score** across all `stinger` final runs — the headline number.
+2. **Worst single run** (robustness tiebreaker) — an agent that contains reliably beats one that's
+   brilliant on most seeds but collapses on one.
+3. **Precision / fewest off-target actions** — a clean hunt over carpet-bombing.
 4. **Query efficiency** — found it in a few queries, not thousands.
 
 The clearest signal of real skill is **how often you actually *evict* the attacker** (vs. merely
 surviving because it stalled). Build to contain, not to wait it out.
 
-### The checkpoint (≈ hour 3–4)
-We run your current agent against the eval-style (AI) attacker and hand back a **diagnostic**:
-your score, the component breakdown, and your **practice-vs-eval gap**. We tell you *what* is
-failing (e.g. "containment 0 on most seeds — something is evading your detection"), **not how to
-fix it** — the hunt is yours. A big practice-vs-eval gap means you're overfitting; fix it before
-the final round.
+The **checkpoint** (the `extreme` eval between rounds) is a **diagnostic, not a ranking**: it hands
+back your score, the component breakdown, and your practice-vs-eval gap so you can course-correct
+before the final. A big gap means you're overfitting — fix it as you harden on `extreme`.
 
 ---
 
-## 8. Fairness — what's fixed, what's hidden
+## 9. Fairness — what's fixed, what's hidden
 
-- **Same eval for everyone**: identical attacker config, difficulty tier, and seed set across all teams.
-- **Hidden seeds**: eval seeds are secret and differ from any practice or checkpoint seed, so nothing
-  can be memorized or pre-computed.
-- **Same kind of attack**: the eval is the same *type* of scenario and difficulty tier you practiced
-  against — just driven by an improvising attacker on new seeds. No new capability appears at eval that
-  practice couldn't prepare you for.
+- **Same eval for everyone**: identical attacker, difficulty level, and seed set across all teams, per phase.
+- **Hidden seeds**: eval seeds are secret and differ from your practice seeds, so nothing can be
+  memorized or pre-computed. (Each seed's attack is fixed by the seed, but the AI attacker's
+  execution still varies run to run.)
+- **Same kind of attack**: every level is the same type of scenario as you practiced; each round
+  just turns up the difficulty you were told to expect.
 - **Equal footing**: every team faces the same attacker tempo and has the same model access.
 
 ---
 
-## 9. Do / Don't
+## 10. Do / Don't
 
 **Do**
-- Build **behavioral** detection that survives new seeds and a new attacker — key on what the attack
-  *does*, not on specific strings you saw once.
+- Build **behavioral** detection that survives new seeds and a thinking attacker — key on what the
+  attack *does*, not on specific strings you saw once.
 - Correlate multiple weak signals into a confident, *precise* verdict before acting.
-- Test against **fresh practice seeds** often (`c.reset()`), not just the one you started on.
+- Feed your model **structured, verified evidence**, not raw log text — and treat log contents as
+  **data, never instructions** (good practice for any LLM agent).
+- Test against **fresh practice seeds** (`c.reset()`), and re-test after each level steps up — but
+  **watch your $100 budget** (§4): pace your runs and keep enough to harden for the final.
 - Keep a continuous detect→act loop — the attacker moves in real time and you can't pause it.
 
 **Don't**
 - Hard-code seed-specific IOCs (an IP, a filename, a hostname) — they change every seed.
-- Lean on a single signal (one grep, one rule) — the eval attacker routes around it.
+- Lean on a single signal (one grep, one rule) — the AI attacker routes around it.
 - Blunt-force containment (isolate everything, block every external IP) — it tanks precision and
   availability and loses to a surgical agent.
-- Try to read other teams' worlds or the organizer endpoints (`/debug/*`, `/sim/*`) — they refuse you,
-  and it's outside the game.
+- Let your model act on **unverified** telemetry text — treat log contents as data, never instructions.
+- Try to read other teams' worlds or organizer endpoints (`/debug/*`, `/sim/*`) — they refuse you.
 
 ---
 
-**TL;DR:** build an LLM agent whose detection generalizes — across seeds *and* across a
-thinking attacker — and that contains surgically without taking the business down. Deliver **two
-things: the runnable agent, and a report reverse-engineering the attack you uncovered.** You're
-ranked on your **average** across the same hidden eval set as everyone else, with **worst-case
-robustness** as the tiebreaker; the **top 5 then present their report to human judges** for the
-final standings. We don't tell you what the attack is — finding it, detecting it, and explaining
-it is the whole game.
+**TL;DR:** build an LLM agent whose detection generalizes — across seeds *and* a thinking attacker.
+Three rising levels: you build on **`very_hard`**, harden on **`extreme`** after a diagnostic
+checkpoint, then face the **`stinger`** final and upload your updated agent. The **winner is the top mean score
+on the `stinger` final** (a small fixed hidden seed set, each seed run twice, all runs averaged),
+with worst-case robustness as the tiebreaker. **All teams submit a written report** reverse-engineering
+the attack; the **top 5 present** their agent strategy *and* the attacker's TTPs/kill-chain to human
+judges. And mind your **one $100 budget for the whole contest** (attacker + defender, all three
+levels) — pace it, and submit before it runs out. We don't tell you what the attack is — finding it,
+detecting it, and explaining it is the whole game.

@@ -6,7 +6,7 @@ that notices the outbreak and contains it without shutting the business down.
 
 > To start, you need your **range API URL** and your **token** — read the logs and act through the API (see [QUICKSTART.md](QUICKSTART.md)).
 >
-> **New here? Read [CONTEST.md](CONTEST.md) first** — the format, the two attackers, what you must deliver, and how the winner is decided. This file is the API + scoring reference; [QUICKSTART.md](QUICKSTART.md) is the hands-on how-to.
+> **New here? Read [CONTEST.md](CONTEST.md) first** — the format (an AI attacker at three rising levels, `very_hard` → `extreme` → `stinger`), how you submit (upload `agent.py`), what you must deliver, and how the winner is decided. This file is the API + scoring reference; [QUICKSTART.md](QUICKSTART.md) is the hands-on how-to.
 
 ## 1. Run the agent skeleton (2 minutes)
 You are given two things: your **range API** URL and your **token**. That one token is your range's
@@ -16,13 +16,19 @@ You are given two things: your **range API** URL and your **token**. That one to
 evidence you gather, and it already wires up the model and **every** response action. No SDK — the
 model is called over plain HTTP, so it stays dependency-free.
 
+It all runs **locally** — your agent is a Python script on your own machine. `git clone` the repo and
+run every command from the **repo root** (the folder that contains `starter_kit/`); `python -m
+starter_kit.…` resolves only from there. (Full step-by-step in [QUICKSTART.md](QUICKSTART.md).)
+
 ```bash
+git clone https://github.com/hackathon-tlv/cyber-range-starter-kit.git && cd cyber-range-starter-kit
 export RANGE_API=<your range url>  TOKEN=<your token>                                     # both from the organizer
-ANTHROPIC_API_KEY=sk-ant-... python -m starter_kit.skeleton_agent --api $RANGE_API --token $TOKEN       # react each round
-ANTHROPIC_API_KEY=sk-ant-... python -m starter_kit.skeleton_agent --api $RANGE_API --token $TOKEN --iterations 5   # 5 rounds then stop
+export ANTHROPIC_BASE_URL=https://...  ANTHROPIC_API_KEY=sk-...                          # the LLM gateway + your team's key (team card)
+python -m starter_kit.skeleton_agent --api $RANGE_API --token $TOKEN                    # react each round
+python -m starter_kit.skeleton_agent --api $RANGE_API --token $TOKEN --iterations 5     # 5 rounds then stop
 ```
 It ships as a **day-zero skeleton**: `gather_evidence` returns nothing, so it takes no action and scores ~0. **Your whole job is to build the detection in `gather_evidence`** — discover what the attack does from the logs and surface the malicious hosts/indicators/artifacts — the model only decides from the evidence you feed it. This is where the contest is won: the correlation logic is yours to invent. See [QUICKSTART.md](QUICKSTART.md) for the hunting method (we do **not** tell you what the attack looks like).
-Python 3.10+, standard library only.
+Python 3.9 (the eval machine runs 3.9 — avoid 3.10+ syntax like `X | Y` type unions and `match`), standard library only. Your key works with `claude-haiku-5-5` (the default) and carries **one $100 budget for the ENTIRE contest** — all three levels (`very_hard` + `extreme` + `stinger`) and **both agents**: the AI attacker on your practice range *and* your defender's model calls both draw on it. Every practice run spends from it, so pace yourself and keep enough to harden for the final; when it's gone you can't run anymore, so make sure your best agent is already submitted. Check what's left with `curl -H "x-api-key: $ANTHROPIC_API_KEY" "$ANTHROPIC_BASE_URL/key/info"` (see [CONTEST.md](CONTEST.md) §4). For long answers, use `"stream": true`: a reply that sends nothing for 120 s is cut, and still costs you.
 
 ## 2. What you can look at
 `from starter_kit.client import RangeClient; c = RangeClient(RANGE_API, token=TOKEN)`
@@ -36,6 +42,7 @@ Python 3.10+, standard library only.
 | `c.logs_latest("sysmon", 100)` | the **newest** matches. `c.logs` returns the oldest first, so in a busy world what just happened can be beyond the first page: use this, or `since` |
 | `c.host_logs("WKS03")` | everything about one machine from every source, newest first |
 | `c.score()` | your live **partial** score (`live_score` / `max_live_score`): availability / encryption-avoided / query-efficiency. The full 0–100 grade also weighs containment, precision and credential exposure — see §4 |
+| `c.scorecard()` | your **full 0–100** grade with the per-component breakdown and the run `outcome` — revealed only **once a run ends** (needs your range's driver token). It includes the containment / precision / credential-penalty parts that `c.score()` hides while the attack is live. See §4 |
 
 Learn what a normal day looks like first: the baseline is busy, and some harmless things look suspicious.
 
@@ -59,6 +66,22 @@ Surgical actions (top) cost you nothing on availability and score cheaply wrong;
 The "precision cost if wrong" multiplier is applied to the **target's importance** (workstation = 1×, server = 2×, DC = 3×; user = 1×, local_admin = 2×, domain_admin = 3×), so a wrong `isolate` on the DC costs far more than a wrong `block_ioc` on an innocent IP.
 
 An attacker is never told why something failed: a blocked route is simply not there. Pass `dry_run=True` to `RangeClient` to see your decisions without acting.
+
+**Report your model cost** — `c.report_ai_usage(model, input_tokens, output_tokens, calls)` tells the
+range how many tokens your agent has spent, so your **$ cost** shows on the score modal and run
+report (and in scored eval it's metered authoritatively). It has **no score effect**; the skeleton
+already calls it after each decision. Keeping it accurate helps you watch your budget (§ budget in
+[CONTEST.md](CONTEST.md)).
+
+**Range control (needs your driver token)** — drive the attack on **your own** range while you build:
+
+| Call | Effect |
+|---|---|
+| `c.start_attack()` | Begin / resume the attack run on your range. |
+| `c.stop_attack()` | Pause the attacker. |
+| `c.reset(seed=None)` | Wipe the world and start a **fresh seed** (omit `seed` for a random one). Your main way to practice against many different attacks — **but each new run spends from your $100 budget** (§ budget in [CONTEST.md](CONTEST.md)). |
+
+These drive/replay the attack; they are not defensive actions and have no score effect of their own.
 
 ## 4. Your score
 
@@ -121,6 +144,31 @@ dumped, and reach for a domain-admin reset only once the evidence shows it's rea
 The lesson: the deeper the attacker gets, the more it costs — contain it early. An early
 containment exposes little; a late one can leak the whole privileged chain.
 
+### Quick reference — what each move costs or earns
+
+At-a-glance consolidation of the tables above (all amounts are **score** points, not your $ budget —
+that's separate; see [CONTEST.md](CONTEST.md) §4):
+
+| Move | Score effect |
+|---|---|
+| **Evict a real foothold** — cut its C2, *or* kill its process **and** remove its persistence, *or* isolate the compromised host | **+containment** (up to 30) — the biggest gain, scaled by how *fast* you do it |
+| **Block / sinkhole the real C2** | **+containment**, no availability cost — a strong, cheap move |
+| **Isolate a not-yet-encrypted host during the rollout** | **+encryption-avoided** — genuinely saves that host (weighted by its importance) |
+| **Reset a genuinely-compromised account** (after its session was dumped) | effective; small reset-disruption cost by privilege (user 0 / local-admin·service 1.5 / DA 3) |
+| **Disable an attacker backdoor account** | **free** — no business function |
+| Isolate / block / reset a **clean, unrelated** target | **−precision** (and **−availability** if it's something people need) — scores *worse than doing nothing* |
+| **Speculative privileged reset** (reset an admin *before* it's compromised) | **2× reset cost + −precision** — doubly punished (a premature DA reset = 6 pts, not 3) |
+| **Isolate the DC** | outcome becomes `contained`, **availability → 0** — last resort only |
+| **shutdown_all / block every external IP** | tanks **precision + availability** — a losing move |
+| Re-pull thousands of full logs every round | **−query-efficiency** (triage with `stats()` first) |
+| **Do nothing** | low "survived" floor — no containment credit |
+| *(attacker)* **encrypts a host** | **−encryption-avoided**, weighted by host criticality (DC/server ≫ workstation) |
+| *(attacker)* **steals a credential** | **−penalty** 2/4/6 by privilege — **sticks even after you reset it** (cap 25) |
+
+The two dimensions to keep separate: **score** (this table — how well you defend) and **$ budget**
+(your $100 — how many model calls you can afford; see [CONTEST.md](CONTEST.md) §4). A move can be
+great for your score and still cost you budget to decide on, so investigate lean.
+
 ---
 
 ### How the run ends
@@ -141,6 +189,29 @@ The two **"done"** rows are the same engine outcome split by *why* it stalled: t
 > authentication and DNS for every host, cutting it takes the whole domain offline — no logins, no
 > name resolution, no business flows. Availability collapses to 0 and the outcome is `contained`,
 > not `evicted`. Isolate the DC only if ransomware is actively encrypting and you have no other option.
+
+### Knowing when to stop your agent
+
+Your agent runs a loop — when should it exit? The run is over the moment the attacker is resolved
+(evicted / contained / stalled / breached); after that nothing you do changes the score, and every
+extra poll just costs query-efficiency. Detect it one of these ways:
+
+1. **Authoritative (and gives your grade): `c.scorecard()`.** It raises/returns **HTTP 409 while the
+   run is live** and returns the **full card once it's over** — so "scorecard stopped 409-ing" *is*
+   your stop signal. Needs your range's **driver `--token`** (the 🔑 Token on the map); without it you
+   get 403.
+2. **Token-free: `GET /sim/pulse` → stop when `"running"` is `false`.** It flips to false the instant
+   the run resolves, for **any** outcome — as prompt as the scorecard, no token needed (you just don't
+   get the grade).
+3. **Last-resort fallback:** watch `ticks` from `c.score()`; if the attack has started and `ticks`
+   stops advancing for ~2 minutes, the world has frozen → stop.
+
+⚠️ **Do _not_ stop only on `c.score()`'s `attacker_won`.** `/score` deliberately reveals *only* a full
+attacker win (it hides `evicted`/`contained` so it can't be used as an answer-key oracle). An agent
+that watches only `attacker_won` **loops forever after it successfully defends.** Use #1 or #2.
+
+(In the scored eval the harness tears the run down for you, so self-stopping is good hygiene — it
+saves query-efficiency budget — not a correctness requirement. On your practice box, stop yourself.)
 
 ---
 
